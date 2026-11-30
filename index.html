@@ -263,7 +263,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 22.10 09:25</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 30.11 12:30</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -567,10 +567,15 @@
       <div><label>Başlangıç tarihi (opsiyonel)</label><input type="date" id="fr_start"></div>
       <div><label>Bitiş tarihi (opsiyonel)</label><input type="date" id="fr_end"></div>
     </div>
+    <div class="daypick" style="margin-bottom:14px">
+      <label><input type="checkbox" id="fr_isler" checked>İşler</label>
+      <label><input type="checkbox" id="fr_bakimlar" checked>Bakımlar</label>
+    </div>
     <div style="font-size:12px;color:var(--muted);margin:-4px 0 14px;line-height:1.55">
-      Tarih boş bırakılırsa: şu an <b>açık</b> olan tüm Biyomedikal işler dahil edilir.<br>
-      Tarih girilirse: o aralıkta açılmış, kapanmış veya gelişme kaydı eklenmiş işler (tüm geçmişleriyle) listelenir.<br>
-      Her satırda bağlı cihaz bilgisi ve işin tüm gelişme günlüğü yer alır. Servis/parça ücreti sütunları boş bırakılır — elle doldurulmalıdır.
+      Yalnızca işaretlenen türler rapora eklenir (Biyomedikal).<br>
+      Tarih boş bırakılırsa: şu an <b>açık</b> olan işler / bakımlar dahil edilir.<br>
+      Tarih girilirse: o aralıkta açılmış, kapanmış veya gelişme kaydı eklenmiş işler (tüm geçmişleriyle) ve planlanan ya da tamamlanma tarihi aralıkta olan bakımlar listelenir.<br>
+      Her satırda bağlı cihaz bilgisi yer alır. Servis/parça ücreti sütunları boş bırakılır — elle doldurulmalıdır.
     </div>
     <div class="sheet-btns">
       <button class="cancel" onclick="closeModal('faaliyetRaporModal')">Vazgeç</button>
@@ -1033,7 +1038,7 @@ function openTamamNotModal(kind, id){
   document.getElementById('tn_time').value=nowTime();
   document.getElementById('tamamNotTitle').textContent = kind==='bakim' ? 'Bakım tamamlandı' : (kind==='servis' ? 'Servis tamamlandı' : 'İş tamamlandı');
   document.getElementById('tamamNotLabel').textContent = kind==='bakim'
-    ? 'Bakımda ne yapıldı? (cihazın tarihçesine eklenecek — opsiyonel)'
+    ? 'Bakımda ne yapıldı? (cihazın tarihçesine ve faaliyet raporuna eklenecek — opsiyonel)'
     : (kind==='servis'
       ? 'Serviste ne yapıldı? (işin günlüğüne eklenecek — opsiyonel)'
       : 'İşte ne yapıldı? (işin günlüğüne eklenecek — opsiyonel)');
@@ -1051,6 +1056,7 @@ function saveTamamNot(){
   if(kind==='bakim'){
     const item=db.maintenance.find(x=>x.id===id); if(!item){ closeModal('tamamNotModal'); return; }
     item.done=true; item.closed=cDate;
+    item.doneNote=note; // faaliyet raporunda görünür
     syncFaaliyetDeviceFault(item); // plan durumu satırı ("— Tamamlandı") güncellenir
     if(note){
       const dev=db.devices.find(d=>d.id===item.device);
@@ -2641,11 +2647,26 @@ function openFaaliyetRaporu(){
   document.getElementById('fr_personel').value=(db.settings&&db.settings.personelAdi)||'';
   document.getElementById('fr_start').value='';
   document.getElementById('fr_end').value='';
+  document.getElementById('fr_isler').checked=true;
+  document.getElementById('fr_bakimlar').checked=true;
+}
+function frBakimAciklama(b){
+  const saat=(b.start?' '+b.start:'')+(b.end?'–'+b.end:'');
+  const parts=[`Planlanan: ${frFormatDate(b.date)}${saat}`];
+  if(b.note) parts.push(`Not: ${b.note}`);
+  if(b.done){
+    parts.push(`Tamamlandı${b.closed?': '+frFormatDate(b.closed):''}`);
+    if(b.doneNote) parts.push(`Yapılan: ${b.doneNote}`);
+  } else parts.push('Durum: Açık (tamamlanmadı)');
+  return parts.join('\n');
 }
 function generateFaaliyetRaporu(){
   const personel=document.getElementById('fr_personel').value.trim();
   const start=document.getElementById('fr_start').value||null;
   const end=document.getElementById('fr_end').value||null;
+  const withTasks=document.getElementById('fr_isler').checked;
+  const withBakim=document.getElementById('fr_bakimlar').checked;
+  if(!withTasks && !withBakim){ toast('İşler veya Bakımlar seçin'); return; }
   if(!db.settings) db.settings={};
   db.settings.personelAdi=personel;
   saveDb();
@@ -2658,22 +2679,37 @@ function generateFaaliyetRaporu(){
     return true;
   };
 
-  let tasks=db.tasks.filter(t=>(t.type||'biyomedikal')==='biyomedikal');
+  let tasks=withTasks ? db.tasks.filter(t=>(t.type||'biyomedikal')==='biyomedikal') : [];
   if(start||end){
     tasks=tasks.filter(t=> inRange(t.created) || (t.done&&t.closed&&inRange(t.closed)) || (t.log||[]).some(l=>inRange(l.when)) );
   } else {
     tasks=tasks.filter(t=>!t.done);
   }
-  tasks=tasks.slice().sort((a,b)=>a.created.localeCompare(b.created));
+  let bakimlar=withBakim ? (db.maintenance||[]) : [];
+  if(start||end){
+    bakimlar=bakimlar.filter(b=> inRange(b.date) || (b.done&&inRange(b.closed)) );
+  } else {
+    bakimlar=bakimlar.filter(b=>!b.done);
+  }
 
-  if(!tasks.length){ toast('Bu kriterlere uyan iş bulunamadı'); return; }
+  if(!tasks.length && !bakimlar.length){ toast('Bu kriterlere uyan kayıt bulunamadı'); return; }
 
-  const rows=tasks.map((t,i)=>{
-    const dev=t.device?db.devices.find(d=>d.id===t.device):null;
+  // işler açılış tarihine, bakımlar planlanan tarihe göre tek listede sıralanır
+  const entries=tasks.map(t=>({ date:t.created||'', task:t }))
+    .concat(bakimlar.map(b=>({ date:b.date||'', bakim:b })))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+
+  const rows=entries.map((e,i)=>{
+    const t=e.task, b=e.bakim;
+    const devId=(t||b).device;
+    const dev=devId?db.devices.find(d=>d.id===devId):null;
     const lokasyon=dev?[dev.dept,dev.unit].filter(Boolean).join(' / '):'';
-    const gelisme=(t.log||[]).slice().reverse().map(l=>`${frFormatDate(l.when)}\n${l.what}`).join('\n\n');
-    return [ i+1, lokasyon, dev?dev.name:'', dev?dev.brand:'', dev?dev.model:'', dev?dev.asset:'',
-      t.title||'', gelisme||'—', personel, '', '' ];
+    const baslik=t ? (t.title||'') : 'Bakım';
+    const aciklama=t
+      ? ((t.log||[]).slice().reverse().map(l=>`${frFormatDate(l.when)}\n${l.what}`).join('\n\n')||'—')
+      : frBakimAciklama(b);
+    return [ i+1, lokasyon, dev?dev.name:(b?'(silinmiş cihaz)':''), dev?dev.brand:'', dev?dev.model:'', dev?dev.asset:'',
+      baslik, aciklama, personel, '', '' ];
   });
 
   const headers=['Sıra\nNo','Lokasyon\n(A.B.D. / B.D.)','Cihaz Adı','Marka','Model','Demirbaş No','Cihazın Arızası',
@@ -2685,7 +2721,8 @@ function generateFaaliyetRaporu(){
   a.download='Biyomedikal_Faaliyet_Raporu-'+today().replace(/-/g,'')+'.xlsx';
   a.click(); URL.revokeObjectURL(a.href);
   closeModal('faaliyetRaporModal');
-  toast(`${rows.length} iş içeren rapor indirildi`);
+  const ozet=[withTasks?`${tasks.length} iş`:'', withBakim?`${bakimlar.length} bakım`:''].filter(Boolean).join(', ');
+  toast(`${ozet} içeren rapor indirildi`);
 }
 
 /* ---------- EXPORT ---------- */
