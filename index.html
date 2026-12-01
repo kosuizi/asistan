@@ -265,7 +265,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 01.12 08:10</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 01.12 08:30</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -1980,12 +1980,14 @@ function delLog(tid,lid){
 
 /* ---- Gelişme günlüğünü başka işe aktarma ---- */
 let logMoveSrcId=null, logMoveDone=null;
-function logMoveTargets(q){
-  const src=db.tasks.find(x=>x.id===logMoveSrcId); if(!src) return [];
+function logMoveTargets(q, srcId){
+  // aktarım yalnızca aynı cihaza bağlı işler arasında yapılabilir
+  const src=db.tasks.find(x=>x.id===(srcId||logMoveSrcId));
+  if(!src || !src.device || !db.devices.some(d=>d.id===src.device)) return [];
   const ty=src.type||'biyomedikal';
   const query=(q||'').trim().toLocaleLowerCase('tr');
   return db.tasks.filter(t=>{
-    if(t.id===src.id || (t.type||'biyomedikal')!==ty) return false;
+    if(t.id===src.id || t.device!==src.device || (t.type||'biyomedikal')!==ty) return false;
     if(!query) return true;
     const dev=t.device?db.devices.find(d=>d.id===t.device):null;
     return [t.title, t.note, dev?.name, dev?.brand, dev?.model, dev?.serial, dev?.asset, dev?.sysno, dev?.dept, dev?.unit, dev?.loc]
@@ -2024,7 +2026,7 @@ function openLogMove(tid){
   if(!logMoveTargets('').length){ toast('Aktarılacak başka iş yok'); return; }
   taskComboSetVisual('lm_task_q','lm_task',null);
   document.getElementById('cl_lm_task').classList.remove('open');
-  document.getElementById('lm_info').textContent=`Kaynak: "${t.title}" — ${t.log.length} günlük kaydı`;
+  document.getElementById('lm_info').textContent=`Kaynak: "${t.title}" — ${t.log.length} günlük kaydı. Yalnızca aynı cihaza (${db.devices.find(d=>d.id===t.device).name}) bağlı işler listelenir.`;
   document.getElementById('logMoveModal').classList.add('open');
 }
 function moveLog(){
@@ -2032,7 +2034,7 @@ function moveLog(){
   if(!src){ closeModal('logMoveModal'); return; }
   const dstId=document.getElementById('lm_task').value;
   const dst=db.tasks.find(x=>x.id===dstId);
-  if(!dst || dst.id===src.id){ toast('Hedef işi seçin'); return; }
+  if(!dst || !logMoveTargets('',src.id).some(t=>t.id===dst.id)){ toast('Hedef işi seçin'); return; }
   if(!dst.log) dst.log=[];
   const unmatched=dst.log.slice(); // daha önce aktarılmış kayıtlar ikinci kez eklenmesin
   const copies=[], targets=[];
@@ -2077,8 +2079,7 @@ function finishLogMove(del){
   const ctx=logMoveDone; logMoveDone=null; if(!ctx) return;
   const src=db.tasks.find(x=>x.id===ctx.srcId), dst=db.tasks.find(x=>x.id===ctx.dstId);
   if(del && src && dst){
-    // İki iş aynı cihaza bağlıysa, cihaz geçmişinde kayıtlar çift görünmesin diye eski kopyalar kaldırılır.
-    // Farklı cihazdaysa (veya hedefte cihaz yoksa) eski cihazın geçmişi olduğu gibi korunur.
+    // Cihaz geçmişinde kayıtlar çift görünmesin diye silinen işin kopyaları kaldırılır.
     if(src.device && src.device===dst.device){
       const dev=db.devices.find(d=>d.id===src.device);
       if(dev && dev.faults) dev.faults=dev.faults.filter(f=>!(f.fromTask===src.id && ctx.srcLogIds.includes(f.id)));
@@ -2349,7 +2350,7 @@ function renderTasks(){
         <div class="sectlabel" style="margin-top:13px">Gelişme günlüğü</div>
         ${logList}
         <div class="addfault"><input id="lgi-${t.id}" placeholder="Gelişme / not ekle (tarih-saat otomatik)" onkeydown="if(event.key==='Enter')addLog('${t.id}')"><button onclick="addLog('${t.id}')">Kaydet</button></div>
-        ${(t.log||[]).length?`<div class="rowbtns"><button onclick="openLogMove('${t.id}')">⇄ Günlüğü başka işe aktar</button></div>`:''}
+        ${(t.log||[]).length && logMoveTargets('',t.id).length?`<div class="rowbtns"><button onclick="openLogMove('${t.id}')">⇄ Günlüğü başka işe aktar</button></div>`:''}
       </div>
       <div class="rowbtns">
         <button onclick="toggleTaskExpand('${t.id}')">Detay / günlük</button>
