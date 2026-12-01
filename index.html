@@ -180,6 +180,8 @@
   .combo-item:last-child{border-bottom:none;}
   .combo-item:active{background:var(--bg);}
   @media(hover:hover){ .combo-item:hover{background:var(--bg);} }
+  #cl_lm_task{position:static; margin-top:3px;}
+  #lm_combo::after{top:20px;}
   .sheet-btns{display:flex; gap:8px; margin-top:16px;}
   .sheet-btns button{flex:1; border:none; border-radius:9px; padding:12px; font-weight:700; font-size:14px; cursor:pointer; font-family:'Inter',sans-serif;}
   .save{background:var(--accent); color:#08140F;} .cancel{background:var(--surface2); color:var(--muted);}
@@ -263,7 +265,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 30.11 12:30</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 01.12 08:10</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -511,6 +513,35 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- Günlük aktarma modal -->
+<div class="modal" id="logMoveModal">
+  <div class="sheet">
+    <h3>Günlüğü başka işe aktar</h3>
+    <div id="lm_info" style="font-size:13px;color:var(--muted);margin-bottom:12px"></div>
+    <div class="fld"><label>Hedef iş</label>
+      <div class="combo" id="lm_combo"><input type="text" id="lm_task_q" autocomplete="off" placeholder="iş ara veya seç…"><div class="combo-list" id="cl_lm_task"></div></div>
+      <input type="hidden" id="lm_task">
+    </div>
+    <div class="sheet-btns">
+      <button class="cancel" onclick="closeModal('logMoveModal')">Vazgeç</button>
+      <button class="save" onclick="moveLog()">Aktar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Aktarma sonrası: kaynak iş silinsin mi? -->
+<div class="modal" id="logMoveDelModal">
+  <div class="sheet">
+    <h3>Kaynak iş silinsin mi?</h3>
+    <div id="lmd_text" style="font-size:13.5px;line-height:1.55"></div>
+    <div id="lmd_warn" style="font-size:13px;line-height:1.55;color:var(--amber);margin-top:10px"></div>
+    <div class="sheet-btns">
+      <button class="cancel" onclick="finishLogMove(false)">Hayır, kalsın</button>
+      <button class="save" style="background:var(--red)" onclick="finishLogMove(true)">Evet, sil</button>
+    </div>
+  </div>
+</div>
 
 <!-- Subtask modal -->
 <div class="modal" id="subModal">
@@ -1947,6 +1978,121 @@ function delLog(tid,lid){
   saveDb(); renderTasks(); document.getElementById('texp-'+tid)?.classList.add('open');
 }
 
+/* ---- Gelişme günlüğünü başka işe aktarma ---- */
+let logMoveSrcId=null, logMoveDone=null;
+function logMoveTargets(q){
+  const src=db.tasks.find(x=>x.id===logMoveSrcId); if(!src) return [];
+  const ty=src.type||'biyomedikal';
+  const query=(q||'').trim().toLocaleLowerCase('tr');
+  return db.tasks.filter(t=>{
+    if(t.id===src.id || (t.type||'biyomedikal')!==ty) return false;
+    if(!query) return true;
+    const dev=t.device?db.devices.find(d=>d.id===t.device):null;
+    return [t.title, t.note, dev?.name, dev?.brand, dev?.model, dev?.serial, dev?.asset, dev?.sysno, dev?.dept, dev?.unit, dev?.loc]
+      .filter(Boolean).join(' ').toLocaleLowerCase('tr').includes(query);
+  }).sort((a,b)=>(a.done-b.done)||a.title.localeCompare(b.title,'tr'));
+}
+function logMoveRenderList(){
+  const list=document.getElementById('cl_lm_task');
+  const items=logMoveTargets(document.getElementById('lm_task_q').value);
+  list.innerHTML=items.length
+    ? items.map(t=>`<div class="combo-item" data-value="${t.id}">${t.done?'<span style="color:var(--dim)">✓ Tamamlandı — </span>':''}${esc(taskComboLabel(t))} <span style="color:var(--dim);font-size:11px">(${esc(t.created)})</span></div>`).join('')
+    : '<div class="combo-item" style="color:var(--dim)">Eşleşen iş yok</div>';
+  list.classList.add('open');
+}
+let logMoveInited=false;
+function logMoveInit(){
+  if(logMoveInited) return; logMoveInited=true;
+  const inp=document.getElementById('lm_task_q'), list=document.getElementById('cl_lm_task'), hid=document.getElementById('lm_task');
+  inp.addEventListener('focus',logMoveRenderList);
+  inp.addEventListener('click',logMoveRenderList);
+  inp.addEventListener('input',()=>{ hid.value=''; logMoveRenderList(); });
+  inp.addEventListener('blur',()=>setTimeout(()=>{
+    list.classList.remove('open');
+    taskComboSetVisual('lm_task_q','lm_task',hid.value||null);
+  },150));
+  list.addEventListener('mousedown',e=>{
+    e.preventDefault();
+    const item=e.target.closest('.combo-item'); if(!item || !item.dataset.value) return;
+    taskComboSetVisual('lm_task_q','lm_task',item.dataset.value);
+    list.classList.remove('open');
+  });
+}
+function openLogMove(tid){
+  const t=db.tasks.find(x=>x.id===tid); if(!t || !(t.log||[]).length) return;
+  logMoveSrcId=tid;
+  if(!logMoveTargets('').length){ toast('Aktarılacak başka iş yok'); return; }
+  taskComboSetVisual('lm_task_q','lm_task',null);
+  document.getElementById('cl_lm_task').classList.remove('open');
+  document.getElementById('lm_info').textContent=`Kaynak: "${t.title}" — ${t.log.length} günlük kaydı`;
+  document.getElementById('logMoveModal').classList.add('open');
+}
+function moveLog(){
+  const src=db.tasks.find(x=>x.id===logMoveSrcId);
+  if(!src){ closeModal('logMoveModal'); return; }
+  const dstId=document.getElementById('lm_task').value;
+  const dst=db.tasks.find(x=>x.id===dstId);
+  if(!dst || dst.id===src.id){ toast('Hedef işi seçin'); return; }
+  if(!dst.log) dst.log=[];
+  const unmatched=dst.log.slice(); // daha önce aktarılmış kayıtlar ikinci kez eklenmesin
+  const copies=[], targets=[];
+  (src.log||[]).forEach(l=>{
+    // otomatik kayıtlara ("İş açıldı." vb.) hangi işten geldiği yazılır; elle girilen notlar aynen kopyalanır
+    const what=l.auto ? `[${src.title}] ${l.what}` : l.what;
+    const i=unmatched.findIndex(x=>x.when===l.when && x.what===what);
+    if(i>=0){ targets.push(unmatched.splice(i,1)[0]); return; }
+    const copy={ id:uid(), when:l.when, what };
+    if(l.auto) copy.auto=true;
+    copies.push(copy); targets.push(copy);
+  });
+  if(copies.length){
+    dst.log=dst.log.concat(copies).sort((a,b)=>String(b.when).localeCompare(String(a.when)));
+    const info={ id:uid(), when:now(), what:`"${src.title}" işinden ${copies.length} günlük kaydı aktarıldı.`, auto:true };
+    dst.log.unshift(info);
+    targets.push(info);
+  }
+  targets.forEach(e=>syncLogEntryToDevice(dst, e));
+  const dev=dst.device?db.devices.find(d=>d.id===dst.device):null;
+  if(dev && dev.faults) dev.faults.sort((a,b)=>String(b.when).localeCompare(String(a.when)));
+  if(copies.length) saveDb();
+  logMoveDone={ srcId:src.id, dstId:dst.id, srcLogIds:(src.log||[]).map(l=>l.id) };
+
+  const lost=[];
+  const subs=src.subtasks||[], openSubs=subs.filter(s=>!s.done).length;
+  if(subs.length) lost.push(`${subs.length} alt görev${openSubs?` (${openSubs} tanesi açık)`:''}`);
+  if(src.note) lost.push('iş notu');
+  if(src.svcDate) lost.push('servis planı');
+  if(src.repeat && src.repeat!=='tek' && !src.done) lost.push('tekrar ayarı');
+  document.getElementById('lmd_text').textContent = (copies.length
+      ? `${copies.length} kayıt "${dst.title}" işine aktarıldı.`
+      : `Bu kayıtların hepsi "${dst.title}" işinde zaten var; yeni kayıt eklenmedi.`)
+    + ` "${src.title}" işi silinsin mi?`;
+  document.getElementById('lmd_warn').textContent = lost.length
+    ? `Dikkat: yalnızca günlük aktarıldı. İşi silersen şunlar da silinir: ${lost.join(', ')}.` : '';
+  closeModal('logMoveModal'); renderTasks();
+  document.getElementById('logMoveDelModal').classList.add('open');
+}
+function finishLogMove(del){
+  closeModal('logMoveDelModal');
+  const ctx=logMoveDone; logMoveDone=null; if(!ctx) return;
+  const src=db.tasks.find(x=>x.id===ctx.srcId), dst=db.tasks.find(x=>x.id===ctx.dstId);
+  if(del && src && dst){
+    // İki iş aynı cihaza bağlıysa, cihaz geçmişinde kayıtlar çift görünmesin diye eski kopyalar kaldırılır.
+    // Farklı cihazdaysa (veya hedefte cihaz yoksa) eski cihazın geçmişi olduğu gibi korunur.
+    if(src.device && src.device===dst.device){
+      const dev=db.devices.find(d=>d.id===src.device);
+      if(dev && dev.faults) dev.faults=dev.faults.filter(f=>!(f.fromTask===src.id && ctx.srcLogIds.includes(f.id)));
+    }
+    db.devices.forEach(d=>{ if(d.faults) d.faults=d.faults.filter(f=>f.servisTaskId!==src.id); });
+    db.tasks=db.tasks.filter(x=>x.id!==src.id);
+    saveDb(); toast('Kaynak iş silindi');
+  }
+  renderTasks();
+  if(tab==='bakim') renderBakim();
+  const el=document.getElementById('texp-'+ctx.dstId);
+  if(el){ el.classList.add('open'); el.scrollIntoView({behavior:'smooth', block:'center'}); }
+}
+
 function addSub(tid){
   const inp=document.getElementById('sti-'+tid); const v=inp.value.trim(); if(!v) return;
   const t=db.tasks.find(x=>x.id===tid); if(!t.subtasks) t.subtasks=[];
@@ -2203,6 +2349,7 @@ function renderTasks(){
         <div class="sectlabel" style="margin-top:13px">Gelişme günlüğü</div>
         ${logList}
         <div class="addfault"><input id="lgi-${t.id}" placeholder="Gelişme / not ekle (tarih-saat otomatik)" onkeydown="if(event.key==='Enter')addLog('${t.id}')"><button onclick="addLog('${t.id}')">Kaydet</button></div>
+        ${(t.log||[]).length?`<div class="rowbtns"><button onclick="openLogMove('${t.id}')">⇄ Günlüğü başka işe aktar</button></div>`:''}
       </div>
       <div class="rowbtns">
         <button onclick="toggleTaskExpand('${t.id}')">Detay / günlük</button>
@@ -2850,6 +2997,7 @@ function bootApp(){
   deviceCombosInit();
   taskCombosInit();
   initSubDrag();
+  logMoveInit();
   loadDb();
   loadBackupFlag();
 }
