@@ -227,6 +227,7 @@
   .cal-head{font-family:'IBM Plex Mono',monospace; font-size:10px; color:var(--dim); text-align:center; padding:2px 0 6px;}
   .cal-day{min-height:50px; border:1px solid var(--line); border-radius:8px; background:var(--surface); padding:5px 5px 4px; cursor:pointer;}
   .cal-day.other{opacity:.32; cursor:default;}
+  .cal-day.other.has{opacity:.7; cursor:pointer;}
   .cal-day.today{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent);}
   .cal-day.sel{background:var(--surface2); border-color:var(--accent);}
   .cal-daynum{font-family:'IBM Plex Mono',monospace; font-weight:600; font-size:12px;}
@@ -1294,7 +1295,14 @@ function bakimNav(delta){
 function bakimToday(){
   const d=new Date(); bakimCursor={y:d.getFullYear(),m:d.getMonth()}; bakimSelDate=today(); renderBakim();
 }
-function bakimSelectDay(dateStr){ bakimSelDate=dateStr; renderBakim(); }
+function focusBakimOn(dateStr){
+  // takvimi verilen tarihin ayına götürür ve o günü seçer (render etmez)
+  if(!dateStr) return;
+  bakimSelDate=dateStr;
+  const dd=new Date(dateStr+'T12:00:00');
+  if(!isNaN(dd)) bakimCursor={y:dd.getFullYear(), m:dd.getMonth()};
+}
+function bakimSelectDay(dateStr){ focusBakimOn(dateStr); renderBakim(); }
 function goToDeviceCard(deviceId){
   const d=db.devices.find(x=>x.id===deviceId);
   if(!d){ toast('Cihaz bulunamadı (silinmiş olabilir)'); return; }
@@ -1326,22 +1334,35 @@ function renderBakim(){
   const byDate={};
   all.forEach(b=>{ (byDate[b.date]=byDate[b.date]||[]).push(b); });
 
+  // Bir günün TÜM faaliyetleri nokta olarak gösterilir (üst sınır yok; çok olunca noktalar alt satıra sarar)
+  const dotsHtml=items=>items.length?`<div class="cal-dot-wrap">${items.map(it=>`<span class="cal-dot" style="background:${it.done?'var(--dim)':(it.kind==='servis'?'var(--blue)':'var(--accent)')}"></span>`).join('')}</div>`:'';
+  const pad2=n=>String(n).padStart(2,'0');
+  // Önceki/sonraki aydan taşan günler de (içlerinde faaliyet varsa) nokta gösterir ve tıklanınca o aya geçer
+  const otherCell=(yy,mm,dd)=>{
+    const ds=`${yy}-${pad2(mm+1)}-${pad2(dd)}`;
+    const items=byDate[ds]||[];
+    return `<div class="cal-day other${items.length?' has':''}"${items.length?` onclick="bakimSelectDay('${ds}')"`:''}>
+      <div class="cal-daynum">${dd}</div>${dotsHtml(items)}
+    </div>`;
+  };
+  const prevY=m===0?y-1:y, prevM=m===0?11:m-1;
+  const nextY=m===11?y+1:y, nextM=(m+1)%12;
   let cells='';
   for(let i=startOffset-1;i>=0;i--){
-    cells+=`<div class="cal-day other"><div class="cal-daynum">${prevDaysInMonth-i}</div></div>`;
+    cells+=otherCell(prevY,prevM,prevDaysInMonth-i);
   }
   for(let d=1; d<=daysInMonth; d++){
-    const ds=`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const ds=`${y}-${pad2(m+1)}-${pad2(d)}`;
     const items=byDate[ds]||[];
     cells+=`<div class="cal-day ${ds===t?'today':''} ${ds===bakimSelDate?'sel':''}" onclick="bakimSelectDay('${ds}')">
       <div class="cal-daynum">${d}</div>
-      ${items.length?`<div class="cal-dot-wrap">${items.slice(0,4).map(it=>`<span class="cal-dot" style="background:${it.done?'var(--dim)':(it.kind==='servis'?'var(--blue)':'var(--accent)')}"></span>`).join('')}</div>`:''}
+      ${dotsHtml(items)}
     </div>`;
   }
   const totalCells=startOffset+daysInMonth;
   const trailing=(7-(totalCells%7))%7;
   for(let d=1; d<=trailing; d++){
-    cells+=`<div class="cal-day other"><div class="cal-daynum">${d}</div></div>`;
+    cells+=otherCell(nextY,nextM,d);
   }
 
   const dayNames=['Pzt','Sal','Çar','Per','Cum','Cmt','Paz'];
@@ -1798,6 +1819,7 @@ function saveTask(){
       syncLogEntryToDevice(t, entry);
     });
     syncServisDeviceFault(t);
+    if(t.svcDate && (svcDateChanged || svcTimeChanged)) focusBakimOn(t.svcDate); // Faaliyet takvimi planlanan güne açılsın
     saveDb(); closeModal('taskModal'); renderTasks(); document.getElementById('texp-'+id)?.classList.add('open');
     if(tab==='bakim') renderBakim();
     toast('İş güncellendi');
@@ -1811,6 +1833,7 @@ function saveTask(){
     }
     db.tasks.unshift(t);
     syncServisDeviceFault(t);
+    if(t.svcDate) focusBakimOn(t.svcDate); // Faaliyet takvimi planlanan güne açılsın
     saveDb(); closeModal('taskModal'); renderTasks(); toast('İş eklendi');
     if(tab==='bakim') renderBakim();
   }
