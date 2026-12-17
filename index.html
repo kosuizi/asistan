@@ -266,7 +266,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 01.12 08:30</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 17.12 13:20</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -540,6 +540,27 @@
     <div class="sheet-btns">
       <button class="cancel" onclick="finishLogMove(false)">Hayır, kalsın</button>
       <button class="save" style="background:var(--red)" onclick="finishLogMove(true)">Evet, sil</button>
+    </div>
+  </div>
+</div>
+
+<!-- Cihaz geçmişini başka cihaza aktarma modal -->
+<div class="modal" id="faultMoveModal">
+  <div class="sheet">
+    <h3>Geçmişi başka cihaza aktar</h3>
+    <div id="fm_info" style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5"></div>
+    <div class="fld"><label>Hedef cihaz</label>
+      <div class="combo"><input type="text" id="fm_device_q" autocomplete="off" placeholder="cihaz ara veya seç…"><div class="combo-list" id="cl_fm_device"></div></div>
+      <input type="hidden" id="fm_device">
+    </div>
+    <div class="sectlabel" style="display:flex;justify-content:space-between;align-items:center;margin-top:14px">
+      <span>Aktarılacak kayıtlar</span>
+      <button type="button" onclick="faultMoveToggleAll()" style="border:none;background:none;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer;font-family:'Inter',sans-serif;text-transform:none;letter-spacing:0">Tümünü seç / kaldır</button>
+    </div>
+    <div id="fm_list" style="max-height:38vh;overflow-y:auto"></div>
+    <div class="sheet-btns">
+      <button class="cancel" onclick="closeModal('faultMoveModal')">Vazgeç</button>
+      <button class="save" onclick="moveFaults()">Aktar</button>
     </div>
   </div>
 </div>
@@ -1538,6 +1559,92 @@ function delFault(did,fid){
   if(tab==='task') renderTasks();
   if(tab==='bakim') renderBakim();
 }
+/* ---- Cihaz geçmişini başka cihaza aktarma ----
+   Kayıtlar "birim" olarak listelenir:
+   · elle yazılmış notlar → tek tek
+   · bir işe bağlı kayıtlar (günlük + servis planı) → işin tamamı tek satır; seçilirse işin bağlı cihazı da hedef cihaz olur
+   · bir bakım planı → tek satır; seçilirse bakımın cihazı da hedef cihaz olur
+   Böylece "Geçmişi aktar" sonrası iş/bakım kayıtları eski cihaza geri dönmez (senkron kodu hep işin/bakımın kendi cihazını esas alır). */
+let faultMoveSrcId=null, faultMoveUnits=[];
+function faultMoveBuildUnits(dev){
+  const units=[], byKey={};
+  (dev.faults||[]).slice().sort((a,b)=>String(b.when).localeCompare(String(a.when))).forEach(f=>{
+    const taskId=f.fromTask||f.servisTaskId;
+    let key=null, kind=null, ref=null, label='';
+    if(taskId){ const t=db.tasks.find(x=>x.id===taskId); if(t){ key='t:'+taskId; kind='is'; ref=taskId; label='İş: '+t.title; } }
+    else if(f.faaliyetId){ const b=db.maintenance.find(x=>x.id===f.faaliyetId); if(b){ key='b:'+b.id; kind='bakim'; ref=b.id; label=bakimFaultText(b); } }
+    if(!key){ units.push({ kind:'not', faultIds:[f.id], when:f.when, label:f.what }); return; }
+    if(byKey[key]){ byKey[key].faultIds.push(f.id); return; }
+    const u={ kind, ref, faultIds:[f.id], when:f.when, label };
+    byKey[key]=u; units.push(u);
+  });
+  return units;
+}
+function faultMoveRender(){
+  document.getElementById('fm_list').innerHTML=faultMoveUnits.map((u,i)=>{
+    const tag = u.kind==='is' ? `<span class="tag-mini d">iş · ${u.faultIds.length} kayıt</span>` : (u.kind==='bakim' ? `<span class="tag-mini d">bakım</span>` : '');
+    return `<div class="subrow"><input type="checkbox" checked data-i="${i}"><div class="txt"><span class="mono" style="font-size:11px;color:var(--dim)">${esc(u.when)}</span> ${tag}<br>${esc(u.label)}</div></div>`;
+  }).join('');
+}
+function faultMoveToggleAll(){
+  const boxes=[...document.querySelectorAll('#fm_list input[type=checkbox]')];
+  const allOn=boxes.length && boxes.every(c=>c.checked);
+  boxes.forEach(c=>c.checked=!allOn);
+}
+function openFaultMove(did){
+  const d=db.devices.find(x=>x.id===did); if(!d) return;
+  if(db.devices.length<2){ toast('Aktarılacak başka cihaz yok'); return; }
+  if(!(d.faults||[]).length){ toast('Bu cihazda aktarılacak kayıt yok'); return; }
+  faultMoveSrcId=did;
+  faultMoveUnits=faultMoveBuildUnits(d);
+  deviceComboExclude['fm_device_q']=did;
+  deviceComboSetVisual('fm_device_q','fm_device',null);
+  document.getElementById('cl_fm_device').classList.remove('open');
+  document.getElementById('fm_info').textContent=`Kaynak: "${d.name}" — ${d.faults.length} kayıt. Seçilenler bu cihazdan silinip hedef cihaza taşınır. İşe/bakıma bağlı kayıtlar seçilirse o işin/bakımın bağlı cihazı da hedef cihaz olarak güncellenir.`;
+  faultMoveRender();
+  document.getElementById('faultMoveModal').classList.add('open');
+}
+function moveFaults(){
+  const src=db.devices.find(x=>x.id===faultMoveSrcId);
+  if(!src){ closeModal('faultMoveModal'); return; }
+  const dst=db.devices.find(x=>x.id===document.getElementById('fm_device').value);
+  if(!dst || dst.id===src.id){ toast('Hedef cihazı seçin'); return; }
+  const picked=[...document.querySelectorAll('#fm_list input[type=checkbox]:checked')].map(c=>faultMoveUnits[+c.dataset.i]).filter(Boolean);
+  if(!picked.length){ toast('Aktarılacak kayıt seçin'); return; }
+  if(!src.faults) src.faults=[];
+  if(!dst.faults) dst.faults=[];
+  let total=0;
+  picked.forEach(u=>{
+    if(u.kind==='not'){
+      const i=src.faults.findIndex(f=>f.id===u.faultIds[0]);
+      if(i>=0){ dst.faults.push(src.faults.splice(i,1)[0]); total++; }
+    } else if(u.kind==='is'){
+      const t=db.tasks.find(x=>x.id===u.ref); if(!t) return;
+      if(!t.log) t.log=[];
+      t.device=dst.id;
+      moveTaskDeviceHistory(t, src.id, dst.id); // işin günlük aynasını eski cihazdan siler, yenisine yazar
+      const entry={ id:uid(), when:now(), what:`Bağlı cihaz ${dst.name} olarak güncellendi (cihaz geçmişi aktarımı).`, auto:true };
+      t.log.unshift(entry);
+      syncLogEntryToDevice(t, entry);
+      syncServisDeviceFault(t); // servis planı satırı da yeni cihaza geçer
+      total+=u.faultIds.length;
+    } else if(u.kind==='bakim'){
+      const b=db.maintenance.find(x=>x.id===u.ref); if(!b) return;
+      b.device=dst.id;
+      syncFaaliyetDeviceFault(b);
+      total+=u.faultIds.length;
+    }
+  });
+  if(total){
+    const stamp=now();
+    dst.faults.unshift({ id:uid(), when:stamp, what:`"${src.name}" cihazından ${total} kayıt aktarıldı.` });
+    src.faults.unshift({ id:uid(), when:stamp, what:`${total} kayıt "${dst.name}" cihazına aktarıldı.` });
+    dst.faults.sort((a,b)=>String(b.when).localeCompare(String(a.when)));
+  }
+  saveDb(); closeModal('faultMoveModal'); renderAll();
+  document.getElementById('exp-'+dst.id)?.classList.add('open');
+  toast(`${total} kayıt "${dst.name}" cihazına aktarıldı`);
+}
 function cycleStatus(id){
   const order=['faal','kisitli','dagilik']; const d=db.devices.find(x=>x.id===id);
   d.status=order[(order.indexOf(d.status)+1)%3]; saveDb(); renderDevices();
@@ -1609,6 +1716,7 @@ function renderDevices(){
         <button onclick="openDeviceModal('${d.id}')">Düzenle</button>
         <button onclick="quickTask('${d.id}')">İş aç</button>
         <button onclick="quickBakim('${d.id}')">Bakım ekle</button>
+        ${(d.faults||[]).length?`<button onclick="openFaultMove('${d.id}')">Geçmişi aktar</button>`:''}
         <button class="danger" onclick="delDevice('${d.id}')">Sil</button>
       </div>
     </div>`;
@@ -1619,9 +1727,12 @@ function renderDevices(){
 
 /* ---- Aranabilir cihaz seçici (combo) — tk_device, sm_device, bk_device, histDeviceFilter için ortak ---- */
 function deviceComboLabel(d){ return d.name + (devPlace(d)?' — '+devPlace(d):''); }
-function deviceComboOptions(q){
+const deviceComboExclude={}; // combo input id → listeden çıkarılacak cihaz id'si (ör. aktarımda kaynak cihaz)
+function deviceComboOptions(q, qId){
   const query=(q||'').trim().toLocaleLowerCase('tr');
+  const ex=(qId && deviceComboExclude[qId]) || null;
   return db.devices.filter(d=>{
+    if(ex && d.id===ex) return false;
     if(!query) return true;
     const hay=[d.name,d.brand,d.model,d.dept,d.unit,d.loc].filter(Boolean).join(' ').toLocaleLowerCase('tr');
     return hay.includes(query);
@@ -1636,7 +1747,7 @@ function deviceComboSetVisual(qId,hidId,devId){
 }
 function deviceComboRenderList(qId,listId,emptyLabel){
   const inp=document.getElementById(qId), list=document.getElementById(listId);
-  const items=deviceComboOptions(inp.value);
+  const items=deviceComboOptions(inp.value, qId);
   let html='';
   if(emptyLabel!==null) html+=`<div class="combo-item" data-value="" style="color:var(--dim)">${esc(emptyLabel)}</div>`;
   html+=items.map(d=>`<div class="combo-item" data-value="${d.id}">${esc(deviceComboLabel(d))}</div>`).join('');
@@ -1668,6 +1779,7 @@ function deviceCombosInit(){
   deviceComboInit('sm_device_q','cl_sm_device','sm_device','— yok —');
   deviceComboInit('bk_device_q','cl_bk_device','bk_device','— yok —');
   deviceComboInit('histDeviceFilter_q','cl_histDeviceFilter','histDeviceFilter','Tüm cihazlar',()=>renderHistory());
+  deviceComboInit('fm_device_q','cl_fm_device','fm_device',null);
 }
 
 /* ---- Aranabilir iş seçici (combo) — Faaliyet modalındaki Servis için ---- */
