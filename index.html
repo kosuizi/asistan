@@ -266,7 +266,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 17.12 13:20</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 17.12 15:25</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -463,6 +463,23 @@
     <div class="sheet-btns">
       <button class="cancel" onclick="closeModal('taskModal')">Vazgeç</button>
       <button class="save" onclick="saveTask()">Kaydet</button>
+    </div>
+  </div>
+</div>
+
+<!-- İşi cihaza bağla / cihazı değiştir modal -->
+<div class="modal" id="taskDevModal">
+  <div class="sheet">
+    <h3>İşin bağlı cihazı</h3>
+    <input type="hidden" id="td_task">
+    <div id="td_info" style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5"></div>
+    <div class="fld"><label>Yeni cihaz</label>
+      <div class="combo"><input type="text" id="td_device_q" autocomplete="off" placeholder="cihaz ara veya seç…"><div class="combo-list" id="cl_td_device"></div></div>
+      <input type="hidden" id="td_device">
+    </div>
+    <div class="sheet-btns">
+      <button class="cancel" onclick="closeModal('taskDevModal')">Vazgeç</button>
+      <button class="save" onclick="saveTaskDevice()">Kaydet</button>
     </div>
   </div>
 </div>
@@ -1780,6 +1797,7 @@ function deviceCombosInit(){
   deviceComboInit('bk_device_q','cl_bk_device','bk_device','— yok —');
   deviceComboInit('histDeviceFilter_q','cl_histDeviceFilter','histDeviceFilter','Tüm cihazlar',()=>renderHistory());
   deviceComboInit('fm_device_q','cl_fm_device','fm_device',null);
+  deviceComboInit('td_device_q','cl_td_device','td_device','— yok (bağlantıyı kaldır) —');
 }
 
 /* ---- Aranabilir iş seçici (combo) — Faaliyet modalındaki Servis için ---- */
@@ -1884,6 +1902,37 @@ function toggleRepeatFields(){
   document.getElementById('rp_after').style.display = v==='sonra'?'block':'none';
 }
 function quickTask(devId){ switchTab('task'); openTaskModal(devId); }
+/* ---- İş kartından hızlı: cihaza bağla / cihazı değiştir ---- */
+function openTaskDevice(id){
+  const t=db.tasks.find(x=>x.id===id); if(!t) return;
+  if((t.type||'biyomedikal')==='kisisel'){ toast('Cihaz yalnızca Biyomedikal işlere bağlanır'); return; }
+  if(!db.devices.length){ toast('Önce Cihazlar sekmesinden cihaz ekle'); return; }
+  const cur=t.device?db.devices.find(d=>d.id===t.device):null;
+  document.getElementById('td_task').value=id;
+  document.getElementById('td_info').textContent=`"${t.title}" — şu an: ${cur?cur.name:'cihaz bağlı değil'}. İşin günlük kayıtları yeni cihazın geçmişine taşınır.`;
+  deviceComboSetVisual('td_device_q','td_device',t.device||null);
+  document.getElementById('cl_td_device').classList.remove('open');
+  document.getElementById('taskDevModal').classList.add('open');
+}
+function saveTaskDevice(){
+  const t=db.tasks.find(x=>x.id===document.getElementById('td_task').value);
+  if(!t){ closeModal('taskDevModal'); return; }
+  const newId=document.getElementById('td_device').value||null;
+  const oldId=t.device||null;
+  if(newId===oldId){ closeModal('taskDevModal'); return; }
+  const nd=newId?db.devices.find(d=>d.id===newId):null;
+  if(!t.log) t.log=[];
+  t.device=newId;
+  moveTaskDeviceHistory(t, oldId, newId); // işin günlük aynasını eski cihazdan siler, yenisine yazar
+  const entry={ id:uid(), when:now(), what:`Bağlı cihaz ${nd?nd.name:'yok'} olarak güncellendi.`, auto:true };
+  t.log.unshift(entry);
+  syncLogEntryToDevice(t, entry);
+  syncServisDeviceFault(t); // servis planı varsa satırı yeni cihaza geçer
+  saveDb(); closeModal('taskDevModal'); renderTasks();
+  document.getElementById('texp-'+t.id)?.classList.add('open');
+  if(tab==='bakim') renderBakim();
+  toast(nd?`Cihaz: ${nd.name}`:'Cihaz bağlantısı kaldırıldı');
+}
 function saveTask(){
   const title=document.getElementById('tk_title').value.trim();
   if(!title){ toast('İş adı gerekli'); return; }
@@ -2490,6 +2539,7 @@ function renderTasks(){
       <div class="rowbtns">
         <button onclick="toggleTaskExpand('${t.id}')">Detay / günlük</button>
         <button onclick="editTask('${t.id}')">Düzenle</button>
+        ${(t.type||'biyomedikal')==='biyomedikal'?`<button onclick="openTaskDevice('${t.id}')">${dev?'Cihazı değiştir':'Cihaza bağla'}</button>`:''}
         ${(t.type||'biyomedikal')==='biyomedikal'?`<button onclick="quickServis('${t.id}')">Servis ekle</button>`:''}
         <button onclick="toggleTask('${t.id}')">${t.done?'Geri aç':'Tamamlandı'}</button>
         <button class="danger" onclick="delTask('${t.id}')">Sil</button>
