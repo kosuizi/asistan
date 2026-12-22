@@ -178,10 +178,12 @@
   .combo-list.open{display:block;}
   .combo-item{padding:9px 11px; font-size:13.5px; cursor:pointer; border-bottom:1px dashed var(--line);}
   .combo-item:last-child{border-bottom:none;}
+  .combo-item .dev-sub{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--muted); margin-top:2px; overflow-wrap:anywhere;}
+  .combo-list:has(.dev-sub){max-height:240px;}
   .combo-item:active{background:var(--bg);}
   @media(hover:hover){ .combo-item:hover{background:var(--bg);} }
-  #cl_lm_task{position:static; margin-top:3px;}
-  #lm_combo::after{top:20px;}
+  #cl_lm_task, #cl_td_device{position:static; margin-top:3px;}
+  #lm_combo::after, #td_combo::after{top:20px;}
   .sheet-btns{display:flex; gap:8px; margin-top:16px;}
   .sheet-btns button{flex:1; border:none; border-radius:9px; padding:12px; font-weight:700; font-size:14px; cursor:pointer; font-family:'Inter',sans-serif;}
   .save{background:var(--accent); color:#08140F;} .cancel{background:var(--surface2); color:var(--muted);}
@@ -266,7 +268,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 17.12 15:25</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 22.12 15:00</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -474,7 +476,7 @@
     <input type="hidden" id="td_task">
     <div id="td_info" style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5"></div>
     <div class="fld"><label>Yeni cihaz</label>
-      <div class="combo"><input type="text" id="td_device_q" autocomplete="off" placeholder="cihaz ara veya seç…"><div class="combo-list" id="cl_td_device"></div></div>
+      <div class="combo" id="td_combo"><input type="text" id="td_device_q" autocomplete="off" placeholder="cihaz ara veya seç…"><div class="combo-list" id="cl_td_device"></div></div>
       <input type="hidden" id="td_device">
     </div>
     <div class="sheet-btns">
@@ -1743,16 +1745,23 @@ function renderDevices(){
 /* ---------- TASKS ---------- */
 
 /* ---- Aranabilir cihaz seçici (combo) — tk_device, sm_device, bk_device, histDeviceFilter için ortak ---- */
-function deviceComboLabel(d){ return d.name + (devPlace(d)?' — '+devPlace(d):''); }
+// Cihazı ayırt eden tekil numaralar (düz metin; HTML'e basarken esc() gerekir)
+function deviceIdNums(d){ return [d.serial&&'SN '+d.serial, d.asset&&'DB '+d.asset, d.sysno&&'SİS '+d.sysno].filter(Boolean); }
+function deviceComboLabel(d){ return [d.name, ...deviceIdNums(d)].join(' · ') + (devPlace(d)?' — '+devPlace(d):''); }
+function deviceComboItemHtml(d){
+  const sub=[[d.brand,d.model].filter(Boolean).join(' '), ...deviceIdNums(d)].filter(Boolean).join(' · ');
+  return `<div>${esc(d.name + (devPlace(d)?' — '+devPlace(d):''))}</div>${sub?`<div class="dev-sub">${esc(sub)}</div>`:''}`;
+}
+// I/ı/İ/i farkı seri no aramasını bozmasın
+function deviceSearchNorm(v){ return String(v).toLocaleLowerCase('tr').replace(/ı/g,'i'); }
 const deviceComboExclude={}; // combo input id → listeden çıkarılacak cihaz id'si (ör. aktarımda kaynak cihaz)
 function deviceComboOptions(q, qId){
-  const query=(q||'').trim().toLocaleLowerCase('tr');
+  const words=deviceSearchNorm(q||'').split(/\s+/).filter(Boolean); // her kelime ayrı ayrı aranır
   const ex=(qId && deviceComboExclude[qId]) || null;
   return db.devices.filter(d=>{
     if(ex && d.id===ex) return false;
-    if(!query) return true;
-    const hay=[d.name,d.brand,d.model,d.dept,d.unit,d.loc].filter(Boolean).join(' ').toLocaleLowerCase('tr');
-    return hay.includes(query);
+    const hay=deviceSearchNorm([d.name,d.brand,d.model,d.dept,d.unit,d.loc,...deviceIdNums(d)].filter(Boolean).join(' '));
+    return words.every(w=>hay.includes(w));
   }).sort((a,b)=>a.name.localeCompare(b.name,'tr'));
 }
 function deviceComboSetVisual(qId,hidId,devId){
@@ -1764,17 +1773,21 @@ function deviceComboSetVisual(qId,hidId,devId){
 }
 function deviceComboRenderList(qId,listId,emptyLabel){
   const inp=document.getElementById(qId), list=document.getElementById(listId);
-  const items=deviceComboOptions(inp.value, qId);
+  // Kutuda seçili cihazın etiketi duruyorsa bu bir arama değildir: tüm cihazları listele
+  const hid=document.getElementById(qId.replace(/_q$/,''));
+  const sel=hid&&hid.value?db.devices.find(x=>x.id===hid.value):null;
+  const query=sel && inp.value===deviceComboLabel(sel) ? '' : inp.value;
+  const items=deviceComboOptions(query, qId);
   let html='';
   if(emptyLabel!==null) html+=`<div class="combo-item" data-value="" style="color:var(--dim)">${esc(emptyLabel)}</div>`;
-  html+=items.map(d=>`<div class="combo-item" data-value="${d.id}">${esc(deviceComboLabel(d))}</div>`).join('');
+  html+=items.map(d=>`<div class="combo-item" data-value="${d.id}">${deviceComboItemHtml(d)}</div>`).join('');
   if(!items.length && emptyLabel===null){ list.classList.remove('open'); list.innerHTML=''; return; }
   list.innerHTML=html; list.classList.add('open');
 }
 function deviceComboInit(qId,listId,hidId,emptyLabel,onChange){
   const inp=document.getElementById(qId), list=document.getElementById(listId);
   if(!inp||!list) return;
-  inp.addEventListener('focus',()=>deviceComboRenderList(qId,listId,emptyLabel));
+  inp.addEventListener('focus',()=>{ inp.select(); deviceComboRenderList(qId,listId,emptyLabel); }); // yazmaya başlayınca eski seçim silinsin
   inp.addEventListener('input',()=>deviceComboRenderList(qId,listId,emptyLabel));
   inp.addEventListener('blur',()=>setTimeout(()=>{
     list.classList.remove('open');
@@ -1909,7 +1922,7 @@ function openTaskDevice(id){
   if(!db.devices.length){ toast('Önce Cihazlar sekmesinden cihaz ekle'); return; }
   const cur=t.device?db.devices.find(d=>d.id===t.device):null;
   document.getElementById('td_task').value=id;
-  document.getElementById('td_info').textContent=`"${t.title}" — şu an: ${cur?cur.name:'cihaz bağlı değil'}. İşin günlük kayıtları yeni cihazın geçmişine taşınır.`;
+  document.getElementById('td_info').textContent=`"${t.title}" — şu an: ${cur?deviceComboLabel(cur):'cihaz bağlı değil'}. İşin günlük kayıtları yeni cihazın geçmişine taşınır.`;
   deviceComboSetVisual('td_device_q','td_device',t.device||null);
   document.getElementById('cl_td_device').classList.remove('open');
   document.getElementById('taskDevModal').classList.add('open');
