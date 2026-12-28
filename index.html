@@ -268,12 +268,13 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 22.12 15:00</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 28.12 13:20</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
       <button class="accent" onclick="openPlan()">Plan</button>
       <button class="accent" id="btnFaaliyetRapor" onclick="openFaaliyetRaporu()">Faaliyet Raporu</button>
+      <button class="accent" id="btnEnvanter" onclick="openEnvanter()">Envanter</button>
       <button class="accent" onclick="exportAssistant()">Asistan dosyası</button>
       <button onclick="exportBackup()">Dışa aktar</button>
       <button onclick="document.getElementById('imp').click()">İçe aktar</button>
@@ -656,6 +657,23 @@
   </div>
 </div>
 
+<!-- Envanter notu modal -->
+<div class="modal" id="envanterModal">
+  <div class="sheet">
+    <h3>Envanter</h3>
+    <div class="sectlabel" style="display:flex;justify-content:space-between;align-items:center">
+      <span>Listede yer alacaklar</span>
+      <button type="button" onclick="envToggleAll()" style="border:none;background:none;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer;font-family:'Inter',sans-serif">Tümünü seç / kaldır</button>
+    </div>
+    <div id="env_fields" class="daypick" style="margin-bottom:14px"></div>
+    <div class="fld"><label id="env_count">Not</label><textarea id="env_text" style="height:38vh;font-size:12.5px;font-family:'IBM Plex Mono',monospace"></textarea></div>
+    <div class="sheet-btns">
+      <button class="cancel" onclick="closeModal('envanterModal')">Kapat</button>
+      <button class="save" onclick="envCopy()">Kopyala</button>
+    </div>
+  </div>
+</div>
+
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -746,6 +764,7 @@ function setMode(m){
   document.getElementById('tab-bakim').style.display = m==='biyomedikal'?'block':'none';
   document.getElementById('tab-liste').style.display = m==='kisisel'?'block':'none';
   document.getElementById('btnFaaliyetRapor').style.display = m==='biyomedikal'?'inline-block':'none';
+  document.getElementById('btnEnvanter').style.display = m==='biyomedikal'?'inline-block':'none';
   if(m==='kisisel' && (tab==='dev'||tab==='bakim')) switchTab('task');
   else if(m==='biyomedikal' && tab==='liste') switchTab('dev');
   else renderAll();
@@ -3069,6 +3088,79 @@ function generateFaaliyetRaporu(){
   closeModal('faaliyetRaporModal');
   const ozet=[withTasks?`${tasks.length} iş`:'', withBakim?`${bakimlar.length} bakım`:''].filter(Boolean).join(', ');
   toast(`${ozet} içeren rapor indirildi`);
+}
+
+/* ---------- ENVANTER NOTU ---------- */
+// Yalnızca okur; db'ye hiçbir şey yazmaz. Seçili alanlar bu tarayıcıda hatırlanır.
+const ENV_PREF_KEY='envanter-v1-envalanlar';
+const ENV_FIELDS=[
+  {k:'name', label:'Cihaz adı', on:true},
+  {k:'brand', label:'Marka', on:true},
+  {k:'model', label:'Model', on:true},
+  {k:'serial', label:'Seri no', on:true},
+  {k:'asset', label:'Demirbaş no', on:true},
+  {k:'sysno', label:'Sistem no'},
+  {k:'dept', label:'Anabilim dalı', on:true},
+  {k:'unit', label:'Birim', on:true},
+  {k:'loc', label:'Konum'},
+  {k:'status', label:'Durum', get:d=>({faal:'Faal',kisitli:'Kısıtlı kullanım',dagilik:'Kullanım dışı'})[d.status]},
+  {k:'contract', label:'Bakım anlaşması', get:d=>d.contract==='var'?'Var':'Yok'},
+  {k:'coverage', label:'Kapsam türü', get:d=>d.contract==='var'?({parcali:'Parçalı',parcasiz:'Parçasız'})[d.coverage]:''},
+  {k:'scope', label:'Kapsam detayı', get:d=>d.contract==='var'?d.scope:''},
+  {k:'cstart', label:'Anlaşma başlangıç', get:d=>d.contract==='var'?frFormatDate(d.cstart):''},
+  {k:'cend', label:'Anlaşma bitiş', get:d=>d.contract==='var'?frFormatDate(d.cend):''},
+  {k:'note', label:'Şartname / not'}
+];
+function envSelected(){
+  return [...document.querySelectorAll('#env_fields input:checked')].map(c=>c.value);
+}
+function openEnvanter(){
+  let saved=null;
+  try{ saved=JSON.parse(localStorage.getItem(ENV_PREF_KEY)); }catch(e){}
+  document.getElementById('env_fields').innerHTML=ENV_FIELDS.map(f=>{
+    const on=Array.isArray(saved)?saved.includes(f.k):f.on;
+    return `<label><input type="checkbox" value="${f.k}" ${on?'checked':''} onchange="envRender()">${f.label}</label>`;
+  }).join('');
+  document.getElementById('envanterModal').classList.add('open');
+  envRender();
+}
+function envToggleAll(){
+  const boxes=[...document.querySelectorAll('#env_fields input')];
+  const allOn=boxes.every(c=>c.checked);
+  boxes.forEach(c=>c.checked=!allOn);
+  envRender();
+}
+function envBuildText(keys){
+  const fields=ENV_FIELDS.filter(f=>keys.includes(f.k));
+  const list=(db.devices||[]).slice().sort((a,b)=>
+    [a.dept,a.unit,a.name].map(x=>x||'').join('\u0001').localeCompare([b.dept,b.unit,b.name].map(x=>x||'').join('\u0001'),'tr'));
+  const lines=list.map((d,i)=>{
+    const parts=[];
+    fields.forEach(f=>{
+      const v=String((f.get?f.get(d):d[f.k])||'').replace(/\s*\n\s*/g,' ').trim();
+      if(v) parts.push(f.k==='name' ? v : `${f.label}: ${v}`);
+    });
+    return `${i+1}. ${parts.join(' | ')||'—'}`;
+  });
+  return `CİHAZ ENVANTERİ — ${frFormatDate(localDate())} (${list.length} cihaz)\n\n${lines.join('\n')}`;
+}
+function envRender(){
+  const keys=envSelected();
+  try{ localStorage.setItem(ENV_PREF_KEY, JSON.stringify(keys)); }catch(e){}
+  const n=(db.devices||[]).length;
+  document.getElementById('env_count').textContent=`Not — ${n} cihaz`;
+  document.getElementById('env_text').value = !n ? 'Henüz cihaz yok.' : (keys.length ? envBuildText(keys) : 'En az bir bilgi seçin.');
+}
+function envCopy(){
+  if(!(db.devices||[]).length || !envSelected().length){ toast('Kopyalanacak bir şey yok'); return; }
+  const ta=document.getElementById('env_text');
+  const fallback=()=>{
+    ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length);
+    let ok=false; try{ ok=document.execCommand('copy'); }catch(e){}
+    toast(ok?'Kopyalandı':'Kopyalanamadı — metne basılı tutup elle kopyala');
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(()=>toast('Kopyalandı'), fallback);
+  else fallback();
 }
 
 /* ---------- EXPORT ---------- */
