@@ -268,7 +268,7 @@
 </div>
 <div class="wrap hidden" id="appRoot">
   <header>
-    <div class="logo"><h1>ASİSTAN</h1><span>yapı 28.12 13:20</span></div>
+    <div class="logo"><h1>ASİSTAN</h1><span>yapı 29.12 11:55</span></div>
     <div class="io">
       <span class="backup-badge ok" id="backupBadge">● Yedeklendi</span>
       <button class="accent" onclick="openIzlem()">İzlem</button>
@@ -666,10 +666,18 @@
       <button type="button" onclick="envToggleAll()" style="border:none;background:none;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer;font-family:'Inter',sans-serif">Tümünü seç / kaldır</button>
     </div>
     <div id="env_fields" class="daypick" style="margin-bottom:14px"></div>
+    <div class="fld two">
+      <div><label for="env_sort">Sıralama sütunu</label><select id="env_sort" onchange="envRender()"></select></div>
+      <div><label for="env_dir">Sıralama yönü</label><select id="env_dir" onchange="envRender()">
+        <option value="asc">Küçükten büyüğe</option>
+        <option value="desc">Büyükten küçüğe</option>
+      </select></div>
+    </div>
     <div class="fld"><label id="env_count">Not</label><textarea id="env_text" style="height:38vh;font-size:12.5px;font-family:'IBM Plex Mono',monospace"></textarea></div>
     <div class="sheet-btns">
       <button class="cancel" onclick="closeModal('envanterModal')">Kapat</button>
       <button class="save" onclick="envCopy()">Kopyala</button>
+      <button class="save" onclick="envExcel()">Excel indir</button>
     </div>
   </div>
 </div>
@@ -2916,7 +2924,10 @@ function frColLetter(n){
   while(n>0){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=Math.floor((n-1)/26); }
   return s;
 }
-function buildFaaliyetXlsx(headers, rows){
+// opt verilmezse Faaliyet Raporu biçimi kullanılır; Envanter Excel'i kendi ayarlarını opt ile geçer.
+function buildFaaliyetXlsx(headers, rows, opt){
+  const o=Object.assign({ title:'Biyomedikal Birimi Faaliyet Raporu', sheet:'Faaliyet Raporu', widths:FR_COL_WIDTHS, fit:1,
+    headerHeight:50, moneyCols:[9,10], dateCols:[], filter:false, landscape:false }, opt||{});
   const contentTypes=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -2933,11 +2944,11 @@ function buildFaaliyetXlsx(headers, rows){
 </Relationships>`;
   const coreProps=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
-<dc:title>Biyomedikal Birimi Faaliyet Raporu</dc:title>
+<dc:title>${frXmlEsc(o.title)}</dc:title>
 </cp:coreProperties>`;
   const workbookXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="Faaliyet Raporu" sheetId="1" r:id="rId1"/></sheets>
+<sheets><sheet name="${frXmlEsc(o.sheet)}" sheetId="1" r:id="rId1"/></sheets>
 </workbook>`;
   const workbookRels=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -2946,7 +2957,7 @@ function buildFaaliyetXlsx(headers, rows){
 </Relationships>`;
   const stylesXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;₺&quot;#,##0.00"/></numFmts>
+<numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;₺&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="dd.mm.yyyy"/></numFmts>
 <fonts count="2">
 <font><sz val="11"/><name val="Arial"/></font>
 <font><sz val="11"/><name val="Arial"/><b/><color rgb="FFFFFFFF"/></font>
@@ -2961,24 +2972,27 @@ function buildFaaliyetXlsx(headers, rows){
 <border><left style="thin"><color indexed="64"/></left><right style="thin"><color indexed="64"/></right><top style="thin"><color indexed="64"/></top><bottom style="thin"><color indexed="64"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="4">
+<cellXfs count="5">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
-  const cols=FR_COL_WIDTHS.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('');
+  const cols=o.widths.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('');
   const headerCells=headers.map((h,ci)=>`<c r="${frColLetter(ci)}1" s="1" t="inlineStr"><is><t xml:space="preserve">${frXmlEsc(h)}</t></is></c>`).join('');
-  const headerRow=`<row r="1" ht="50" customHeight="1">${headerCells}</row>`;
+  const headerRow=`<row r="1" ht="${o.headerHeight}" customHeight="1">${headerCells}</row>`;
   const dataRows=rows.map((r,ri)=>{
     const rIdx=ri+2;
-    const maxLines=Math.max(1, ...r.map((v,ci)=>frEstimateLines(v, FR_COL_WIDTHS[ci])));
+    const maxLines=Math.max(1, ...r.map((v,ci)=>frEstimateLines(v, o.widths[ci]*o.fit)));
     const h=Math.max(20, maxLines*15);
     const cells=r.map((v,ci)=>{
       const ref=frColLetter(ci)+rIdx;
-      const isMoneyCol = ci===9 || ci===10; // J: Firma Teknik Servis Ücreti, K: Yedek Parça Ücreti
+      const isMoneyCol = o.moneyCols.includes(ci); // Faaliyet Raporu'nda J: Firma Teknik Servis Ücreti, K: Yedek Parça Ücreti
+      if(o.dateCols.includes(ci) && /^\d{4}-\d{2}-\d{2}$/.test(v)) // gerçek Excel tarihi — Excel'de de doğru sıralanır
+        return `<c r="${ref}" s="4"><v>${Math.round(Date.parse(v+'T00:00:00Z')/86400000)+25569}</v></c>`;
       const styleId = isMoneyCol ? 3 : 2;
       if(typeof v==='number') return `<c r="${ref}" s="${styleId}"><v>${v}</v></c>`;
       if(!v) return `<c r="${ref}" s="${styleId}"/>`; // boş hücre — para birimi biçimi girilecek sayıya hazır bekler
@@ -2987,12 +3001,12 @@ function buildFaaliyetXlsx(headers, rows){
     return `<row r="${rIdx}" ht="${h}" customHeight="1">${cells}</row>`;
   }).join('');
   const sheetXml=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${o.landscape?'<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>':''}
 <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>
 <cols>${cols}</cols>
-<sheetData>${headerRow}${dataRows}</sheetData>
+<sheetData>${headerRow}${dataRows}</sheetData>${o.filter?`<autoFilter ref="A1:${frColLetter(headers.length-1)}${rows.length+1}"/>`:''}
 <pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>
-<pageSetup paperSize="9" orientation="portrait"/>
+<pageSetup paperSize="9" ${o.landscape?'orientation="landscape" fitToWidth="1" fitToHeight="0"':'orientation="portrait"'}/>
 </worksheet>`;
   const enc=s=>new TextEncoder().encode(s);
   const files=[
@@ -3091,8 +3105,9 @@ function generateFaaliyetRaporu(){
 }
 
 /* ---------- ENVANTER NOTU ---------- */
-// Yalnızca okur; db'ye hiçbir şey yazmaz. Seçili alanlar bu tarayıcıda hatırlanır.
+// Yalnızca okur; db'ye hiçbir şey yazmaz. Seçili alanlar ve sıralama bu tarayıcıda hatırlanır.
 const ENV_PREF_KEY='envanter-v1-envalanlar';
+const ENV_SORT_KEY='envanter-v1-envsirala';
 const ENV_FIELDS=[
   {k:'name', label:'Cihaz adı', on:true},
   {k:'brand', label:'Marka', on:true},
@@ -3106,11 +3121,31 @@ const ENV_FIELDS=[
   {k:'status', label:'Durum', get:d=>({faal:'Faal',kisitli:'Kısıtlı kullanım',dagilik:'Kullanım dışı'})[d.status]},
   {k:'contract', label:'Bakım anlaşması', get:d=>d.contract==='var'?'Var':'Yok'},
   {k:'coverage', label:'Kapsam türü', get:d=>d.contract==='var'?({parcali:'Parçalı',parcasiz:'Parçasız'})[d.coverage]:''},
-  {k:'scope', label:'Kapsam detayı', get:d=>d.contract==='var'?d.scope:''},
-  {k:'cstart', label:'Anlaşma başlangıç', get:d=>d.contract==='var'?frFormatDate(d.cstart):''},
-  {k:'cend', label:'Anlaşma bitiş', get:d=>d.contract==='var'?frFormatDate(d.cend):''},
-  {k:'note', label:'Şartname / not'}
+  {k:'scope', label:'Kapsam detayı', long:true, get:d=>d.contract==='var'?d.scope:''},
+  {k:'cstart', label:'Anlaşma başlangıç', date:true, get:d=>d.contract==='var'?frFormatDate(d.cstart):''},
+  {k:'cend', label:'Anlaşma bitiş', date:true, get:d=>d.contract==='var'?frFormatDate(d.cend):''},
+  {k:'note', label:'Şartname / not', long:true}
 ];
+const ENV_SORT_FIELDS=ENV_FIELDS.filter(f=>!f.long); // uzun metin alanlarına göre sıralama sunulmaz
+function envVal(f,d){ return String((f.get?f.get(d):d[f.k])||'').trim(); }
+// Tarihler ekranda GG.AA.YYYY görünür ama YYYY-AA-GG olarak karşılaştırılır
+function envRawVal(f,d){ const v=envVal(f,d); return (f.date && v) ? String(d[f.k]).trim() : v; }
+function envSortedDevices(){
+  const k=document.getElementById('env_sort').value||'dept';
+  const sign=document.getElementById('env_dir').value==='desc' ? -1 : 1;
+  // Seçilen sütunda eşit olanlar kendi içinde anabilim dalı › birim › cihaz adına göre dizilir
+  const order=[...new Set([k,'dept','unit','name'])].map(x=>ENV_FIELDS.find(f=>f.k===x));
+  return (db.devices||[]).slice().sort((a,b)=>{
+    for(let i=0;i<order.length;i++){
+      const x=envRawVal(order[i],a), y=envRawVal(order[i],b);
+      if(!x && !y) continue;
+      if(!x || !y) return x ? -1 : 1; // boş olanlar iki yönde de en sonda
+      const r=x.localeCompare(y,'tr',{numeric:true}); // numeric: 2, 10'dan önce gelir
+      if(r) return i===0 ? r*sign : r;
+    }
+    return 0;
+  });
+}
 function envSelected(){
   return [...document.querySelectorAll('#env_fields input:checked')].map(c=>c.value);
 }
@@ -3121,6 +3156,12 @@ function openEnvanter(){
     const on=Array.isArray(saved)?saved.includes(f.k):f.on;
     return `<label><input type="checkbox" value="${f.k}" ${on?'checked':''} onchange="envRender()">${f.label}</label>`;
   }).join('');
+  let sort=null;
+  try{ sort=JSON.parse(localStorage.getItem(ENV_SORT_KEY)); }catch(e){}
+  const sel=document.getElementById('env_sort');
+  sel.innerHTML=ENV_SORT_FIELDS.map(f=>`<option value="${f.k}">${f.label}</option>`).join('');
+  sel.value=(sort && ENV_SORT_FIELDS.some(f=>f.k===sort.k)) ? sort.k : 'dept';
+  document.getElementById('env_dir').value=(sort && sort.dir==='desc') ? 'desc' : 'asc';
   document.getElementById('envanterModal').classList.add('open');
   envRender();
 }
@@ -3132,12 +3173,11 @@ function envToggleAll(){
 }
 function envBuildText(keys){
   const fields=ENV_FIELDS.filter(f=>keys.includes(f.k));
-  const list=(db.devices||[]).slice().sort((a,b)=>
-    [a.dept,a.unit,a.name].map(x=>x||'').join('\u0001').localeCompare([b.dept,b.unit,b.name].map(x=>x||'').join('\u0001'),'tr'));
+  const list=envSortedDevices();
   const lines=list.map((d,i)=>{
     const parts=[];
     fields.forEach(f=>{
-      const v=String((f.get?f.get(d):d[f.k])||'').replace(/\s*\n\s*/g,' ').trim();
+      const v=envVal(f,d).replace(/\s*\n\s*/g,' ');
       if(v) parts.push(f.k==='name' ? v : `${f.label}: ${v}`);
     });
     return `${i+1}. ${parts.join(' | ')||'—'}`;
@@ -3146,7 +3186,10 @@ function envBuildText(keys){
 }
 function envRender(){
   const keys=envSelected();
-  try{ localStorage.setItem(ENV_PREF_KEY, JSON.stringify(keys)); }catch(e){}
+  try{
+    localStorage.setItem(ENV_PREF_KEY, JSON.stringify(keys));
+    localStorage.setItem(ENV_SORT_KEY, JSON.stringify({ k:document.getElementById('env_sort').value, dir:document.getElementById('env_dir').value }));
+  }catch(e){}
   const n=(db.devices||[]).length;
   document.getElementById('env_count').textContent=`Not — ${n} cihaz`;
   document.getElementById('env_text').value = !n ? 'Henüz cihaz yok.' : (keys.length ? envBuildText(keys) : 'En az bir bilgi seçin.');
@@ -3161,6 +3204,26 @@ function envCopy(){
   };
   if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(()=>toast('Kopyalandı'), fallback);
   else fallback();
+}
+
+// Ekrandaki listenin aynısı (seçili bilgiler + seçili sıralama) gerçek .xlsx olarak iner
+function envExcel(){
+  const keys=envSelected();
+  if(!(db.devices||[]).length || !keys.length){ toast('Aktarılacak bir şey yok'); return; }
+  const fields=ENV_FIELDS.filter(f=>keys.includes(f.k));
+  const clean=v=>v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,''); // Excel'in kabul etmediği görünmez karakterler
+  const rows=envSortedDevices().map((d,i)=>[i+1, ...fields.map(f=>clean(envRawVal(f,d)))]);
+  const widths=[9.86, ...fields.map((f,ci)=>{
+    const longest=Math.max(...rows.map(r=>Math.max(...r[ci+1].split('\n').map(l=>l.length))));
+    return Math.min(f.long?50:40, Math.max(12, f.label.length*1.2+5, longest*1.25+2));
+  })];
+  const blob=buildFaaliyetXlsx(['Sıra No', ...fields.map(f=>f.label)], rows, {
+    title:'Cihaz Envanteri', sheet:'Cihaz Envanteri', widths, fit:0.8, headerHeight:30, moneyCols:[],
+    dateCols:fields.map((f,i)=>f.date?i+1:-1).filter(i=>i>0), filter:true, landscape:true });
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='Cihaz_Envanteri-'+localDate().replace(/-/g,'')+'.xlsx';
+  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  toast(`${rows.length} cihaz Excel'e aktarıldı`);
 }
 
 /* ---------- EXPORT ---------- */
